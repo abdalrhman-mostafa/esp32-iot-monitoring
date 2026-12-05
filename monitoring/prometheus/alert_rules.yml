@@ -1,0 +1,47 @@
+groups:
+  - name: esp32_iot_alerts
+    rules:
+      - alert: DeviceOffline
+        expr: iot_device_online == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ESP32 device {{ $labels.device_id }} is offline"
+          description: "Device {{ $labels.device_id }} has reported offline status for more than 1 minute."
+
+      - alert: DeviceNotReportingTelemetry
+        expr: (time() - iot_device_last_seen_timestamp) > 60
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ESP32 device {{ $labels.device_id }} stopped reporting telemetry"
+          description: "No telemetry received from {{ $labels.device_id }} in the last 60 seconds."
+
+      - alert: HighDeviceTemperature
+        expr: iot_temperature_celsius > 35
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "High temperature on {{ $labels.device_id }} ({{ $value | printf \"%.1f\" }}C)"
+          description: "MLX90614 object temperature on {{ $labels.device_id }} exceeded 35C (simulated={{ $labels.simulated }})."
+
+      - alert: ExcessiveInvalidMqttMessages
+        expr: sum(rate(iot_messages_invalid_total[5m])) > 0.1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Excessive invalid MQTT messages detected"
+          description: "Telemetry collector is rejecting more than 0.1 invalid MQTT messages per second."
+
+      - alert: WeakWifiSignal
+        expr: iot_device_wifi_rssi_dbm < -80
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Weak Wi-Fi signal on {{ $labels.device_id }} ({{ $value }} dBm)"
+          description: "Wi-Fi RSSI on {{ $labels.device_id }} has been below -80 dBm for 2 minutes."

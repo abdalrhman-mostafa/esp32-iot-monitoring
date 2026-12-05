@@ -1,0 +1,16 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ["alertname", "device_id"]
+  group_wait: 15s
+  group_interval: 1m
+  repeat_interval: 1h
+  receiver: "default-log"
+
+receivers:
+  - name: "default-log"
+    # Replace with Slack, PagerDuty, SNS, or Email webhook in production.
+    webhook_configs:
+      - url: "http://127.0.0.1:9093/api/v2/status"
+        send_resolved: false

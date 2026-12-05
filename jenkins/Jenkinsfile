@@ -1,0 +1,109 @@
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    environment {
+        COLLECTOR_IMAGE = "esp32-iot-telemetry-collector:${env.BUILD_NUMBER}"
+        SIMULATOR_IMAGE = "esp32-iot-simulator:${env.BUILD_NUMBER}"
+        SONAR_SERVER_NAME = 'SonarQube'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    python3 -m venv .venv-collector
+                    .venv-collector/bin/pip install --upgrade pip
+                    .venv-collector/bin/pip install -r services/telemetry-collector/requirements.txt
+
+                    python3 -m venv .venv-simulator
+                    .venv-simulator/bin/pip install --upgrade pip
+                    .venv-simulator/bin/pip install -r simulator/requirements.txt
+                '''
+            }
+        }
+
+        stage('Lint & Format Check') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    .venv-collector/bin/ruff check services/telemetry-collector/app services/telemetry-collector/tests
+                    .venv-collector/bin/ruff format --check services/telemetry-collector/app services/telemetry-collector/tests
+                    .venv-simulator/bin/ruff check simulator/app simulator/tests
+                    .venv-simulator/bin/ruff format --check simulator/app simulator/tests
+                '''
+            }
+        }
+
+        stage('Unit Tests & Coverage') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    cd services/telemetry-collector
+                    ../../.venv-collector/bin/pytest --cov=app --cov-report=xml:coverage.xml --cov-report=term --junitxml=junit-collector.xml
+
+                    cd ../../simulator
+                    ../.venv-simulator/bin/pytest --cov=app --cov-report=xml:coverage.xml --cov-report=term --junitxml=junit-simulator.xml
+                '''
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: '**/junit-*.xml'
+                }
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                script {
+                    def scannerHome = tool name: 'SonarScanner', type: 'hudson.plugins.sonar.SonarRunnerInstallation'
+                    withSonarQubeEnv(env.SONAR_SERVER_NAME) {
+                        sh "${scannerHome}/bin/sonar-scanner"
+                    }
+                }
+            }
+        }
+
+        stage('Docker Image Build') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    docker build -t "${COLLECTOR_IMAGE}" ./services/telemetry-collector
+                    docker build -t "${SIMULATOR_IMAGE}" ./simulator
+                '''
+            }
+        }
+
+        stage('Trivy Vulnerability Scan') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    trivy image --no-progress --severity HIGH,CRITICAL --exit-code 0 --format table "${COLLECTOR_IMAGE}"
+                    trivy image --no-progress --severity HIGH,CRITICAL --exit-code 0 --format table "${SIMULATOR_IMAGE}"
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: '**/coverage.xml', allowEmptyArchive: true
+            sh '''
+                docker rmi -f "${COLLECTOR_IMAGE}" "${SIMULATOR_IMAGE}" || true
+                rm -rf .venv-collector .venv-simulator
+            '''
+        }
+    }
+}
